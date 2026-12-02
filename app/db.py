@@ -15,7 +15,11 @@ CREATE TABLE IF NOT EXISTS segment_observations (
 ALTER TABLE segment_observations ADD COLUMN IF NOT EXISTS static_duration_seconds INTEGER;
 ALTER TABLE segment_observations ADD COLUMN IF NOT EXISTS request_started_at TIMESTAMPTZ;
 ALTER TABLE segment_observations ADD COLUMN IF NOT EXISTS response_received_at TIMESTAMPTZ;
+-- Percorso: 'evening' (San Donato -> Crema) o 'morning' (Crema -> San Donato).
+-- Le righe già presenti diventano 'evening'. Ogni query per tratta deve filtrare per route.
+ALTER TABLE segment_observations ADD COLUMN IF NOT EXISTS route TEXT NOT NULL DEFAULT 'evening';
 CREATE INDEX IF NOT EXISTS idx_observations_segment_time ON segment_observations(segment_id, observed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_observations_route_segment_time ON segment_observations(route, segment_id, observed_at DESC);
 CREATE TABLE IF NOT EXISTS alert_events (
  id BIGSERIAL PRIMARY KEY, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  segment_id INTEGER NOT NULL, severity TEXT NOT NULL, message TEXT NOT NULL,

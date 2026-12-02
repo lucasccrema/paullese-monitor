@@ -1,5 +1,5 @@
 # Creato il: 2026-11-17 12:39
-"""Google Routes API v2 provider for the evening Paullese route.
+"""Google Routes API v2 provider for the Paullese routes (evening and morning).
 
 This module fetches live route information and returns it in memory.
 It deliberately does not persist Google Maps Content or derive historical
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+from math import asin, cos, radians, sin, sqrt
 from typing import Any
 
 import httpx
@@ -35,6 +36,31 @@ POINTS: list[tuple[str, float, float]] = [
     ("Rondo Coop", 45.359988, 9.664386),
 ]
 
+# Morning direction: Crema -> San Donato Milanese.
+# 15 fixed points produce 14 route legs.
+MORNING_POINTS: list[tuple[str, float, float]] = [
+    ("Rotonda Canne d'organo", 45.368625, 9.673441),
+    ("Rondo Ipercoop", 45.360445, 9.664694),
+    ("Rondo Mezzo", 45.359449, 9.644570),
+    ("Rondo Bagnolo", 45.362372, 9.636805),
+    ("Innesto Vaiano", 45.379717, 9.587800),
+    ("Innesto Dovera", 45.386498, 9.541804),
+    ("Spino", 45.402516, 9.469585),
+    ("Semaforo Zelo", 45.415745, 9.432593),
+    ("Rondo TEEM Paullo", 45.418591, 9.427561),
+    ("Silos", 45.427939, 9.389866),
+    ("Tunnel Pantigliate", 45.430672, 9.355715),
+    ("Sottopasso Peschiera", 45.427010, 9.309188),
+    ("Semaforo via Gela", 45.422243, 9.282636),
+    ("Semaforo via Moro", 45.428673, 9.270046),
+    ("Parcheggio ATM", 45.430622, 9.258640),
+]
+
+ROUTES: dict[str, list[tuple[str, float, float]]] = {
+    "evening": POINTS,
+    "morning": MORNING_POINTS,
+}
+
 
 class GoogleRoutesError(RuntimeError):
     """Raised when Google Routes cannot provide a valid response."""
@@ -57,8 +83,21 @@ def _seconds(value: str, field: str) -> int:
     return round(float(match.group(1)))
 
 
-def fetch_segment_durations(api_key: str | None = None) -> list[dict[str, Any]]:
-    """Fetch the 14 live leg durations; results remain in memory only."""
+def _haversine_m(a: tuple[str, float, float], b: tuple[str, float, float]) -> float:
+    """Distanza in linea d'aria in metri tra due punti."""
+    lat1, lon1, lat2, lon2 = map(radians, (a[1], a[2], b[1], b[2]))
+    h = sin((lat2 - lat1) / 2) ** 2 + cos(lat1) * cos(lat2) * sin((lon2 - lon1) / 2) ** 2
+    return 2 * 6371000 * asin(sqrt(h))
+
+
+def fetch_segment_durations(
+    api_key: str | None = None, route: str = "evening"
+) -> list[dict[str, Any]]:
+    """Fetch the live leg durations of a route; results remain in memory only."""
+    if route not in ROUTES:
+        raise GoogleRoutesError(f"Percorso sconosciuto: {route!r}. Validi: {list(ROUTES)}")
+    points = ROUTES[route]
+
     key = api_key or os.getenv("GOOGLE_MAPS_API_KEY", "").strip()
     if not key:
         raise ProviderNotConfigured(
@@ -66,9 +105,9 @@ def fetch_segment_durations(api_key: str | None = None) -> list[dict[str, Any]]:
         )
 
     body = {
-        "origin": _location(POINTS[0]),
-        "destination": _location(POINTS[-1]),
-        "intermediates": [_location(p) for p in POINTS[1:-1]],
+        "origin": _location(points[0]),
+        "destination": _location(points[-1]),
+        "intermediates": [_location(p) for p in points[1:-1]],
         "travelMode": "DRIVE",
         "routingPreference": "TRAFFIC_AWARE",
         "languageCode": "it-IT",
@@ -108,7 +147,7 @@ def fetch_segment_durations(api_key: str | None = None) -> list[dict[str, Any]]:
             f"Risposta Google Routes incompleta o inattesa: {response.text[:1500]}"
         ) from exc
 
-    expected = len(POINTS) - 1
+    expected = len(points) - 1
     if len(legs) != expected:
         raise GoogleRoutesError(
             f"Attesi {expected} segmenti, ricevuti {len(legs)}. "
@@ -117,12 +156,14 @@ def fetch_segment_durations(api_key: str | None = None) -> list[dict[str, Any]]:
 
     results = []
     for index, leg in enumerate(legs):
-        start = POINTS[index][0]
-        end = POINTS[index + 1][0]
+        start = points[index][0]
+        end = points[index + 1][0]
         duration = _seconds(leg.get("duration", ""), "duration")
         static_duration = _seconds(leg.get("staticDuration", ""), "staticDuration")
         distance = int(leg.get("distanceMeters", 0))
+        straight = round(_haversine_m(points[index], points[index + 1]))
         results.append({
+            "route": route,
             "segment_id": index + 1,
             "from": start,
             "to": end,
@@ -130,5 +171,9 @@ def fetch_segment_durations(api_key: str | None = None) -> list[dict[str, Any]]:
             "static_duration_seconds": static_duration,
             "traffic_delay_seconds": duration - static_duration,
             "distance_meters": distance,
+            "straight_distance_meters": straight,
+            # Possibile detour: un waypoint agganciato alla carreggiata o alla
+            # rampa sbagliata allunga il percorso ben oltre la linea d'aria.
+            "suspect": distance > 2 * straight + 300,
         })
     return results
