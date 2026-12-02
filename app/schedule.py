@@ -7,8 +7,8 @@ ROME = ZoneInfo("Europe/Rome")
 # Finestre di rilevazione in ora italiana: (inizio, fine, fine_inclusa).
 # Il confronto avviene al minuto: un'esecuzione partita alle 09:00:03 conta come 09:00.
 WINDOWS = {
-    "morning": (time(7, 0), time(9, 0), True),
-    "evening": (time(16, 30), time(19, 0), False),
+    "morning": (time(6, 30), time(9, 30), True),
+    "evening": (time(16, 30), time(19, 30), False),
 }
 
 
